@@ -1,0 +1,52 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.candidate import Candidate
+from app.models.resume import Resume
+from app.services.storage import get_storage
+from app.workers.queue import enqueue_parse
+
+
+async def create_ingestion(
+    db: AsyncSession, filename: str, content: bytes, source: str
+) -> Resume:
+    storage = get_storage()
+    storage_key = storage.save(filename, content)
+
+    candidate = Candidate()
+    db.add(candidate)
+    await db.flush()
+
+    resume = Resume(
+        candidate_id=candidate.id,
+        source=source,
+        original_filename=filename,
+        storage_key=storage_key,
+        parse_status="pending",
+    )
+    db.add(resume)
+    await db.commit()
+    await db.refresh(resume)
+
+    await enqueue_parse(str(resume.id))
+    return resume
+
+
+async def create_text_ingestion(db: AsyncSession, text: str, source: str) -> Resume:
+    candidate = Candidate()
+    db.add(candidate)
+    await db.flush()
+
+    resume = Resume(
+        candidate_id=candidate.id,
+        source=source,
+        original_filename=None,
+        storage_key=None,
+        raw_text=text,
+        parse_status="pending",
+    )
+    db.add(resume)
+    await db.commit()
+    await db.refresh(resume)
+
+    await enqueue_parse(str(resume.id))
+    return resume
