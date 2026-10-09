@@ -5,6 +5,7 @@ from app.models.skill import Skill, ResumeSkill
 from app.models.enrichment import EnrichmentEvent
 from app.models.merge import MergeSuggestion, MergeLog
 from app.models.shortlist import Shortlist, ShortlistCandidate
+from app.models.jd import JobDescription, JDShortlist
 
 __all__ = [
     "User",
@@ -19,4 +20,6 @@ __all__ = [
     "MergeLog",
     "Shortlist",
     "ShortlistCandidate",
+    "JobDescription",
+    "JDShortlist",
 ]

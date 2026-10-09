@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import {
+  FileSearch,
   GitMerge,
   LayoutDashboard,
   ListChecks,
@@ -25,6 +26,7 @@ const NAV = [
   { href: "/ingest", label: "Ingest", icon: Upload },
   { href: "/candidates", label: "Candidates", icon: Users },
   { href: "/search", label: "Search", icon: Search },
+  { href: "/jd", label: "JD match", icon: FileSearch },
   { href: "/chat", label: "Chat", icon: MessageSquare },
   { href: "/dedup", label: "Duplicates", icon: GitMerge },
   { href: "/enrichment", label: "Enrichment", icon: Sparkles },
