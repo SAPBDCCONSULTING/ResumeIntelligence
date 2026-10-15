@@ -362,6 +362,80 @@ export async function exportShortlist(id: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+export interface JDRequirement {
+  type: string;
+  value: string;
+  detail: string | null;
+}
+
+export interface ParsedJD {
+  title: string;
+  summary: string;
+  hard_requirements: JDRequirement[];
+  soft_requirements: JDRequirement[];
+}
+
+export interface JobDescription {
+  id: string;
+  title: string;
+  description: string;
+  parsed_requirements: ParsedJD;
+  created_at: string | null;
+}
+
+export interface JDShortlistItem {
+  candidate_id: string;
+  name: string | null;
+  score: number;
+  recommendation: "strong_match" | "good_match" | "potential_match" | "weak_match" | string;
+  reasoning: string;
+  matched_hard: string[];
+  matched_soft: string[];
+  missing: string[];
+  strengths: string[];
+  weaknesses: string[];
+}
+
+async function jdFetch(path: string, init?: RequestInit): Promise<Response> {
+  const res = await authFetch(path, init);
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = typeof body.detail === "string" ? body.detail : detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(detail);
+  }
+  return res;
+}
+
+export async function getJDs(): Promise<JobDescription[]> {
+  const res = await jdFetch("/api/v1/jd");
+  return res.json();
+}
+
+export async function createJD(text: string): Promise<JobDescription> {
+  const res = await jdFetch("/api/v1/jd", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export async function generateJDShortlist(jdId: string): Promise<JDShortlistItem[]> {
+  const res = await jdFetch(`/api/v1/jd/${jdId}/shortlist`, { method: "POST" });
+  return res.json();
+}
+
+export async function getJDShortlist(jdId: string): Promise<JDShortlistItem[]> {
+  const res = await jdFetch(`/api/v1/jd/${jdId}/shortlist`);
+  return res.json();
+}
+
 export interface Stats {
   resumes: number;
   parsed: number;
