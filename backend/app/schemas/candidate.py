@@ -91,3 +91,16 @@ class CandidateDetail(BaseModel):
     utilization_state: Optional[UtilizationState] = None
     rolling_off_date: Optional[date] = None
     allocations: list[AllocationOut] = Field(default_factory=list)
+
+
+class PipelineStageUpdate(BaseModel):
+    pipeline_stage: str
+
+
+class HireCandidateRequest(BaseModel):
+    employee_code: Optional[str] = None
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    base_location: Optional[str] = None
+    joining_date: Optional[date] = None
+    capacity_fte: Decimal = Field(default=Decimal("1.00"), gt=0, le=2)

@@ -1,7 +1,8 @@
 import uuid
+from datetime import date
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +16,15 @@ class JobDescription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     parsed_requirements: Mapped[Optional[dict]] = mapped_column(JSONB)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("user.id"))
+
+    # Roles / demand fields
+    department: Mapped[Optional[str]] = mapped_column(String(100), index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), default="open", server_default="open", nullable=False
+    )
+    target_start_date: Mapped[Optional[date]] = mapped_column(Date)
+    redeploy_cost_hint: Mapped[Optional[str]] = mapped_column(String(255))
+    hire_cost_hint: Mapped[Optional[str]] = mapped_column(String(255))
 
 
 class JDShortlist(Base, UUIDPrimaryKeyMixin, TimestampMixin):

@@ -459,12 +459,27 @@ export interface JobDescription {
   title: string;
   description: string;
   parsed_requirements: ParsedJD;
+  department?: string | null;
+  status?: string;
+  target_start_date?: string | null;
+  redeploy_cost_hint?: string | null;
+  hire_cost_hint?: string | null;
   created_at: string | null;
 }
 
 export interface JDShortlistItem {
   candidate_id: string;
   name: string | null;
+  person_type?: PersonType | string;
+  designation?: string | null;
+  department?: string | null;
+  location?: string | null;
+  utilization_pct?: number | null;
+  utilization_state?: UtilizationState | null;
+  available_from?: string | null;
+  current_project?: string | null;
+  notice_period_days?: number | null;
+  is_silver_medalist?: boolean;
   score: number;
   recommendation: "strong_match" | "good_match" | "potential_match" | "weak_match" | string;
   reasoning: string;
@@ -473,6 +488,31 @@ export interface JDShortlistItem {
   missing: string[];
   strengths: string[];
   weaknesses: string[];
+}
+
+export interface RoleSkillsGapItem {
+  skill: string;
+  required_type: "hard" | "soft";
+  internal_total: number;
+  internal_bench: number;
+  internal_rolling_off: number;
+  covered_internally: boolean;
+}
+
+export interface RoleSkillsGapResponse {
+  jd_id: string;
+  coverage_pct: number;
+  hard_coverage_pct: number;
+  items: RoleSkillsGapItem[];
+}
+
+export interface RoleMatchResponse {
+  jd_id: string;
+  internal_matches: JDShortlistItem[];
+  external_matches: JDShortlistItem[];
+  skills_gap: RoleSkillsGapResponse | null;
+  redeploy_cost_hint: string | null;
+  hire_cost_hint: string | null;
 }
 
 async function jdFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -491,17 +531,49 @@ async function jdFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export async function getJDs(): Promise<JobDescription[]> {
-  const res = await jdFetch("/api/v1/jd");
+  const res = await jdFetch("/api/v1/roles");
   return res.json();
 }
 
-export async function createJD(text: string): Promise<JobDescription> {
-  const res = await jdFetch("/api/v1/jd", {
+export async function createJD(
+  text: string,
+  extra?: {
+    title?: string;
+    department?: string;
+    target_start_date?: string;
+    redeploy_cost_hint?: string;
+    hire_cost_hint?: string;
+  }
+): Promise<JobDescription> {
+  const res = await jdFetch("/api/v1/roles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, ...extra }),
   });
   invalidateCache();
+  return res.json();
+}
+
+export async function updateRole(
+  roleId: string,
+  payload: { status?: string; department?: string; title?: string }
+): Promise<JobDescription> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export async function matchRole(roleId: string): Promise<RoleMatchResponse> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}/match`, { method: "POST" });
+  return res.json();
+}
+
+export async function getRoleMatches(roleId: string): Promise<RoleMatchResponse> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}/match`);
   return res.json();
 }
 
@@ -515,12 +587,65 @@ export async function getJDShortlist(jdId: string): Promise<JDShortlistItem[]> {
   return res.json();
 }
 
+export async function updateCandidateStage(
+  candidateId: string,
+  pipelineStage: string
+): Promise<CandidateDetail> {
+  const res = await jdFetch(`/api/v1/candidates/${candidateId}/stage`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pipeline_stage: pipelineStage }),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export async function hireCandidate(
+  candidateId: string,
+  payload: {
+    employee_code?: string;
+    designation?: string;
+    department?: string;
+    base_location?: string;
+    capacity_fte?: number;
+  }
+): Promise<CandidateDetail> {
+  const res = await jdFetch(`/api/v1/candidates/${candidateId}/hire`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export interface FreeingSoonItem {
+  id: string;
+  name: string | null;
+  designation: string | null;
+  department: string | null;
+  current_project: string | null;
+  utilization_pct: number;
+  rolling_off_date: string | null;
+  available_from: string | null;
+}
+
 export interface Stats {
   resumes: number;
   parsed: number;
   candidates: number;
+  alumni?: number;
   duplicates_pending: number;
   enrichment_coverage: number;
+  employees?: number;
+  bench_count?: number;
+  allocated_count?: number;
+  rolling_off_count?: number;
+  over_allocated_count?: number;
+  avg_utilization_pct?: number;
+  open_roles?: number;
+  skills_coverage_pct?: number;
+  freeing_up_soon?: FreeingSoonItem[];
 }
 
 export async function getStats(): Promise<Stats> {

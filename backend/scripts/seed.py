@@ -77,6 +77,10 @@ async def seed_resumes() -> None:
 SEED_JDS: list[dict] = [
     {
         "title": "Senior Backend Developer",
+        "department": "Engineering",
+        "status": "open",
+        "redeploy_cost_hint": "Internal bench match available (₹0 sourcing cost, immediate start)",
+        "hire_cost_hint": "External hire: ~₹3.5L sourcing cost + 30–60d notice",
         "description": """We are looking for a Senior Backend Developer with 5+ years of experience.
 Must have strong experience in Python, FastAPI, and PostgreSQL.
 Nice to have: Docker, Redis, and AWS.
@@ -97,6 +101,10 @@ Location: Bangalore or remote.""",
     },
     {
         "title": "Frontend Engineer",
+        "department": "Engineering",
+        "status": "open",
+        "redeploy_cost_hint": "Internal engineers currently allocated; redeploy only if backfill exists",
+        "hire_cost_hint": "External hire: ~₹2.5L sourcing cost + 30d notice",
         "description": """Frontend Engineer needed! 3+ years experience.
 Must know React, Next.js, and TypeScript.
 Nice to have: Tailwind CSS, Redux.
@@ -116,6 +124,10 @@ Location: Delhi NCR.""",
     },
     {
         "title": "ML Engineer",
+        "department": "Data & AI",
+        "status": "open",
+        "redeploy_cost_hint": "Internal Staff ML Engineer rolling off in 14 days (₹0 sourcing fee)",
+        "hire_cost_hint": "External hire: ~₹4.5L sourcing cost + 45–60d notice",
         "description": """ML Engineer to join our AI team.
 Requires 4+ years of experience, Python, PyTorch, and NLP.
 Nice to have: LLM finetuning, Qdrant, Docker.""",
@@ -130,6 +142,52 @@ Nice to have: LLM finetuning, Qdrant, Docker.""",
             {"type": "skill", "value": "LLM finetuning", "detail": "open-weight model adaptation"},
             {"type": "skill", "value": "Qdrant", "detail": "vector search"},
             {"type": "skill", "value": "Docker", "detail": "model serving"},
+        ],
+    },
+    {
+        "title": "Platform DevOps Engineer",
+        "department": "Cloud & Infra",
+        "status": "open",
+        "redeploy_cost_hint": "Internal DevOps staff is over-allocated (125%); prefer external hire",
+        "hire_cost_hint": "External hire recommended: ~₹3L sourcing cost + 30–45d notice",
+        "description": """Platform DevOps Engineer with 3+ years of cloud automation experience.
+Must have AWS, Docker, Kubernetes, and CI/CD.
+Nice to have: Terraform, Python.
+Location: Remote.""",
+        "summary": "Infrastructure role managing AWS, Kubernetes clusters, and CI/CD pipelines across production services.",
+        "hard_requirements": [
+            {"type": "experience", "value": "3", "detail": "minimum 3 years of experience"},
+            {"type": "skill", "value": "AWS", "detail": "cloud infrastructure"},
+            {"type": "skill", "value": "Docker", "detail": "container runtime"},
+            {"type": "skill", "value": "Kubernetes", "detail": "orchestration"},
+            {"type": "skill", "value": "CI/CD", "detail": "automation pipelines"},
+        ],
+        "soft_requirements": [
+            {"type": "skill", "value": "Terraform", "detail": "infrastructure as code"},
+            {"type": "skill", "value": "Python", "detail": "tooling scripts"},
+            {"type": "location", "value": "Remote", "detail": "remote friendly"},
+        ],
+    },
+    {
+        "title": "Full Stack Engineer",
+        "department": "Engineering",
+        "status": "open",
+        "redeploy_cost_hint": "Part-time internal full-stack developer rolling off in 20 days",
+        "hire_cost_hint": "External hire: ~₹3L sourcing cost + 30–45d notice",
+        "description": """Full Stack Engineer with 4+ years building SaaS products.
+Must know React, TypeScript, Node.js, and PostgreSQL.
+Nice to have: AWS, GraphQL.""",
+        "summary": "End-to-end product engineering across React/TypeScript frontend and Node.js/PostgreSQL backend.",
+        "hard_requirements": [
+            {"type": "experience", "value": "4", "detail": "minimum 4 years of experience"},
+            {"type": "skill", "value": "React", "detail": "frontend UI"},
+            {"type": "skill", "value": "TypeScript", "detail": "type-safe code"},
+            {"type": "skill", "value": "Node.js", "detail": "backend APIs"},
+            {"type": "skill", "value": "PostgreSQL", "detail": "database design"},
+        ],
+        "soft_requirements": [
+            {"type": "skill", "value": "AWS", "detail": "cloud deployment"},
+            {"type": "skill", "value": "GraphQL", "detail": "API schema"},
         ],
     },
 ]
@@ -159,6 +217,10 @@ async def seed_jds() -> None:
                     title=jd["title"],
                     description=jd["description"],
                     parsed_requirements=parsed,
+                    department=jd.get("department"),
+                    status=jd.get("status", "open"),
+                    redeploy_cost_hint=jd.get("redeploy_cost_hint"),
+                    hire_cost_hint=jd.get("hire_cost_hint"),
                     created_by=user.id,
                 )
             )

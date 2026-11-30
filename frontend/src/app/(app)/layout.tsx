@@ -17,6 +17,7 @@ import { getToken, clearToken } from "@/lib/auth";
 import { getMe, type Me } from "@/lib/api";
 import { ToastProvider } from "@/components/ui/toast";
 import { Spinner } from "@/components/ui/spinner";
+import AskCopilot from "@/components/AskCopilot";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, match: ["/dashboard"] },
@@ -191,6 +192,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <main className="mx-auto w-full max-w-6xl p-4 lg:p-6">{children}</main>
         </div>
       </div>
+      <AskCopilot />
     </ToastProvider>
   );
 }
