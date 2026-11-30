@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getIngestStatus, ingestFiles, ingestText } from "@/lib/api";
+import { getIngestStatus, ingestFiles, ingestText, type PersonType } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
 
 type Status = "uploading" | "pending" | "parsing" | "done" | "failed" | "error";
@@ -32,6 +32,9 @@ const STATUS_LABEL: Record<Status, string> = {
 };
 
 export default function IngestPage() {
+  const [personType, setPersonType] = useState<PersonType>("candidate");
+  const [department, setDepartment] = useState("");
+  const [designation, setDesignation] = useState("");
   const [source, setSource] = useState("upload");
   const [items, setItems] = useState<Item[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -48,7 +51,7 @@ export default function IngestPage() {
     setBusy(true);
     setError("");
     try {
-      const results = await ingestFiles(files, source);
+      const results = await ingestFiles(files, source, personType, department.trim() || undefined);
       const newItems: Item[] = results.map((r) => ({
         key: r.resume_id,
         filename: r.filename,
@@ -57,7 +60,7 @@ export default function IngestPage() {
         confidence: null,
       }));
       setItems((prev) => [...newItems, ...prev]);
-      toast(`Uploaded ${newItems.length} resume(s)`);
+      toast(`Uploaded ${newItems.length} ${personType} resume(s)`);
     } catch {
       setError("Upload failed — check the backend is running.");
     } finally {
@@ -70,7 +73,13 @@ export default function IngestPage() {
     setBusy(true);
     setError("");
     try {
-      const r = await ingestText(text.trim(), textSource);
+      const r = await ingestText(
+        text.trim(),
+        textSource,
+        personType,
+        department.trim() || undefined,
+        designation.trim() || undefined
+      );
       setItems((prev) => [
         { key: r.id, filename: "(pasted text)", resumeId: r.id, status: "pending", confidence: null },
         ...prev,
@@ -121,6 +130,39 @@ export default function IngestPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Ingest resumes</h1>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm text-slate-500">Record type:</span>
+        <div className="flex flex-wrap gap-1">
+          {(["candidate", "employee", "alumni"] as const).map((pt) => (
+            <button
+              key={pt}
+              onClick={() => setPersonType(pt)}
+              className={`rounded-full px-3 py-1 text-sm capitalize ${
+                personType === pt ? "bg-slate-900 text-white" : "border bg-white text-slate-600"
+              }`}
+            >
+              {pt}
+            </button>
+          ))}
+        </div>
+        {personType === "employee" && (
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              placeholder="Department (e.g. Engineering)"
+              className="rounded-lg border px-2.5 py-1 text-sm"
+            />
+            <input
+              value={designation}
+              onChange={(e) => setDesignation(e.target.value)}
+              placeholder="Designation"
+              className="rounded-lg border px-2.5 py-1 text-sm"
+            />
+          </div>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-sm text-slate-500">Source:</span>

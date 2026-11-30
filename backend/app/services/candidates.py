@@ -3,9 +3,11 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.allocation import Allocation
 from app.models.candidate import Candidate
 from app.models.resume import Education, Resume, WorkExperience
 from app.models.skill import ResumeSkill, Skill
+from app.schemas.allocation import AllocationOut
 from app.schemas.candidate import (
     CandidateDetail,
     CandidateListItem,
@@ -13,32 +15,56 @@ from app.schemas.candidate import (
     ExperienceDetail,
     SkillDetail,
 )
+from app.services.utilization import compute_utilization, get_utilization_map
 
 
 async def list_candidates(
-    db: AsyncSession, limit: int = 50, offset: int = 0
+    db: AsyncSession,
+    limit: int = 50,
+    offset: int = 0,
+    person_type: str | None = None,
 ) -> list[CandidateListItem]:
+    conds = [Candidate.is_archived.is_(False)]
+    if person_type:
+        conds.append(Candidate.person_type == person_type)
+
     candidates = (
         await db.scalars(
             select(Candidate)
-            .where(Candidate.is_archived.is_(False))
+            .where(*conds)
             .order_by(Candidate.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
     ).all()
 
+    util_map = await get_utilization_map(
+        db, [c for c in candidates if c.person_type == "employee"]
+    )
+
     items: list[CandidateListItem] = []
     for c in candidates:
+        snap = util_map.get(c.id)
         items.append(
             CandidateListItem(
                 id=c.id,
                 name=c.name,
-                location=c.location,
+                location=c.base_location or c.location,
                 total_experience_years=c.total_experience_years,
                 notice_period_days=c.notice_period_days,
                 notice_period_source=c.notice_period_source,
                 skills=await _skill_names(db, c.id),
+                person_type=c.person_type,
+                pipeline_stage=c.pipeline_stage,
+                is_silver_medalist=c.is_silver_medalist,
+                available_from=snap.available_from if snap else c.available_from,
+                employee_code=c.employee_code,
+                designation=c.designation,
+                department=c.department,
+                capacity_fte=float(c.capacity_fte) if c.capacity_fte is not None else 1.0,
+                current_project=snap.current_project if snap else c.current_project,
+                utilization_pct=snap.utilization_pct if snap else None,
+                utilization_state=snap.state if snap else None,
             )
         )
     return items
@@ -98,6 +124,23 @@ async def get_candidate(
             for e in edu_rows
         ]
 
+    alloc_rows = (
+        await db.scalars(
+            select(Allocation)
+            .where(Allocation.person_id == c.id)
+            .order_by(Allocation.start_date.desc())
+        )
+    ).all()
+
+    snap = None
+    if c.person_type == "employee" or alloc_rows:
+        snap = compute_utilization(
+            alloc_rows,
+            capacity_fte=float(c.capacity_fte) if c.capacity_fte is not None else 1.0,
+            fallback_project=c.current_project,
+            fallback_available_from=c.available_from,
+        )
+
     return CandidateDetail(
         id=c.id,
         name=c.name,
@@ -117,6 +160,22 @@ async def get_candidate(
         resume_filename=resume.original_filename if resume else None,
         resume_id=resume.id if resume else None,
         resume_has_file=bool(resume and resume.storage_key),
+        person_type=c.person_type,
+        pipeline_stage=c.pipeline_stage,
+        is_silver_medalist=c.is_silver_medalist,
+        available_from=snap.available_from if snap else c.available_from,
+        employee_code=c.employee_code,
+        designation=c.designation,
+        department=c.department,
+        manager_id=c.manager_id,
+        joining_date=c.joining_date,
+        capacity_fte=float(c.capacity_fte) if c.capacity_fte is not None else 1.0,
+        base_location=c.base_location,
+        current_project=snap.current_project if snap else c.current_project,
+        utilization_pct=snap.utilization_pct if snap else None,
+        utilization_state=snap.state if snap else None,
+        rolling_off_date=snap.rolling_off_date if snap else None,
+        allocations=[AllocationOut.model_validate(a) for a in alloc_rows],
     )
 
 

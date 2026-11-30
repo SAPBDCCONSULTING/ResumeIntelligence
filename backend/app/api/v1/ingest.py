@@ -1,6 +1,7 @@
 import uuid
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user, get_db
@@ -16,19 +17,34 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 async def ingest_file(
     file: UploadFile = File(...),
     source: str = "upload",
+    person_type: Literal["candidate", "employee", "alumni"] = Query("candidate"),
+    designation: Optional[str] = Query(None),
+    department: Optional[str] = Query(None),
+    employee_code: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_active_user),
 ) -> Resume:
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
-    return await create_ingestion(db, file.filename or "resume", content, source)
+    return await create_ingestion(
+        db,
+        file.filename or "resume",
+        content,
+        source,
+        person_type=person_type,
+        designation=designation,
+        department=department,
+        employee_code=employee_code,
+    )
 
 
 @router.post("/bulk", status_code=202)
 async def ingest_bulk(
     files: list[UploadFile] = File(...),
     source: str = "upload",
+    person_type: Literal["candidate", "employee", "alumni"] = Query("candidate"),
+    department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_active_user),
 ) -> dict:
@@ -37,7 +53,14 @@ async def ingest_bulk(
         content = await file.read()
         if not content:
             continue
-        resume = await create_ingestion(db, file.filename or "resume", content, source)
+        resume = await create_ingestion(
+            db,
+            file.filename or "resume",
+            content,
+            source,
+            person_type=person_type,
+            department=department,
+        )
         results.append({"resume_id": str(resume.id), "filename": file.filename})
     return {"results": results}
 
@@ -50,7 +73,15 @@ async def ingest_text(
 ) -> Resume:
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="Empty text")
-    return await create_text_ingestion(db, payload.text.strip(), payload.source)
+    return await create_text_ingestion(
+        db,
+        payload.text.strip(),
+        payload.source,
+        person_type=payload.person_type,
+        designation=payload.designation,
+        department=payload.department,
+        employee_code=payload.employee_code,
+    )
 
 
 @router.get("/{resume_id}", response_model=ResumeOut)

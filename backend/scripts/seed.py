@@ -1,7 +1,8 @@
-"""Seed the database with demo users and synthetic resumes."""
+"""Seed the database with demo users, synthetic resumes, employees/allocations, and JDs."""
 import asyncio
 import random
 import uuid
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -9,10 +10,14 @@ from sqlalchemy import func, select
 from app.core.security import get_password_hash
 from app.db.base import Base
 from app.db.session import AsyncSessionLocal, engine
+from app.models.allocation import Allocation
 from app.models.candidate import Candidate
 from app.models.jd import JobDescription
 from app.models.user import User
+from app.schemas.people import PersonCreateRequest
 from app.services.ingestion import create_text_ingestion
+from app.services.people import create_person
+from app.services.utilization import _sync_person_project_summary
 from scripts.generate_samples import generate_resumes
 
 DEMO_USERS = [
@@ -160,11 +165,180 @@ async def seed_jds() -> None:
         await session.commit()
         print("Seeded JDs.")
 
+SEED_EMPLOYEES = [
+    {
+        "name": "Ananya Iyer",
+        "email": "ananya.iyer@company.internal",
+        "employee_code": "EMP-101",
+        "designation": "Senior Backend Engineer",
+        "department": "Engineering",
+        "location": "Bangalore",
+        "capacity_fte": Decimal("1.00"),
+        "total_experience_years": Decimal("6.0"),
+        "skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"],
+        "allocations": [],  # Bench (0%)
+    },
+    {
+        "name": "Vikram Malhotra",
+        "email": "vikram.malhotra@company.internal",
+        "employee_code": "EMP-102",
+        "designation": "Staff ML Engineer",
+        "department": "Data & AI",
+        "location": "Gurgaon, Delhi NCR",
+        "capacity_fte": Decimal("1.00"),
+        "total_experience_years": Decimal("7.5"),
+        "skills": ["Python", "PyTorch", "NLP", "Docker", "Qdrant"],
+        "allocations": [
+            {"project_name": "Search Relevance v1", "role_name": "ML Lead", "percent": 80, "start_offset": -90, "end_offset": 14}  # Rolling off within 30d
+        ],
+    },
+    {
+        "name": "Neha Kapoor",
+        "email": "neha.kapoor@company.internal",
+        "employee_code": "EMP-103",
+        "designation": "Frontend Engineer",
+        "department": "Engineering",
+        "location": "Noida, Delhi NCR",
+        "capacity_fte": Decimal("1.00"),
+        "total_experience_years": Decimal("4.5"),
+        "skills": ["React", "TypeScript", "Next.js", "Tailwind CSS", "Redux"],
+        "allocations": [
+            {"project_name": "Customer Portal", "role_name": "Frontend Lead", "percent": 100, "start_offset": -60, "end_offset": 120}  # Allocated
+        ],
+    },
+    {
+        "name": "Rohan Nair",
+        "email": "rohan.nair@company.internal",
+        "employee_code": "EMP-104",
+        "designation": "Platform DevOps Engineer",
+        "department": "Cloud & Infra",
+        "location": "Remote",
+        "capacity_fte": Decimal("1.00"),
+        "total_experience_years": Decimal("5.0"),
+        "skills": ["AWS", "Docker", "Kubernetes", "Terraform", "CI/CD", "Python"],
+        "allocations": [
+            {"project_name": "Multi-Region Migration", "role_name": "Infra Lead", "percent": 75, "start_offset": -45, "end_offset": 90},
+            {"project_name": "SOC2 Automation", "role_name": "Security Ops", "percent": 50, "start_offset": -15, "end_offset": 45},
+        ],  # Over-allocated (125%)
+    },
+    {
+        "name": "Meera Joshi",
+        "email": "meera.joshi@company.internal",
+        "employee_code": "EMP-105",
+        "designation": "Full Stack Engineer",
+        "department": "Engineering",
+        "location": "Pune",
+        "capacity_fte": Decimal("0.50"),
+        "total_experience_years": Decimal("4.0"),
+        "skills": ["React", "Node.js", "TypeScript", "PostgreSQL", "AWS"],
+        "allocations": [
+            {"project_name": "Billing Revamp", "role_name": "Full Stack Dev", "percent": 40, "start_offset": -30, "end_offset": 20}  # 40/0.5 = 80%, Rolling off
+        ],
+    },
+    {
+        "name": "Arjun Verma",
+        "email": "arjun.verma@company.internal",
+        "employee_code": "EMP-106",
+        "designation": "QA Automation Engineer",
+        "department": "Quality",
+        "location": "Hyderabad",
+        "capacity_fte": Decimal("1.00"),
+        "total_experience_years": Decimal("3.5"),
+        "skills": ["Selenium", "Java", "Python", "API Testing", "CI/CD"],
+        "allocations": [],  # Bench (0%)
+    },
+]
+
+SEED_ALUMNI = [
+    {
+        "name": "Siddharth Bansal",
+        "email": "siddharth.bansal@alumni.example.com",
+        "designation": "Senior Python Engineer",
+        "department": "Engineering",
+        "location": "Bangalore",
+        "total_experience_years": Decimal("5.5"),
+        "skills": ["Python", "FastAPI", "PostgreSQL", "AWS"],
+    },
+    {
+        "name": "Kavya Menon",
+        "email": "kavya.menon@alumni.example.com",
+        "designation": "React Engineer",
+        "department": "Engineering",
+        "location": "Gurgaon, Delhi NCR",
+        "total_experience_years": Decimal("4.0"),
+        "skills": ["React", "TypeScript", "Next.js", "Node.js"],
+    },
+]
+
+
+async def seed_people() -> None:
+    async with AsyncSessionLocal() as session:
+        existing_emp = await session.scalar(
+            select(func.count()).select_from(Candidate).where(Candidate.person_type == "employee")
+        )
+        if (existing_emp or 0) > 0:
+            print("Employees already exist — skipping employee/alumni seeding.")
+            return
+
+        today = date.today()
+        for emp_data in SEED_EMPLOYEES:
+            allocs = emp_data["allocations"]
+            person = await create_person(
+                session,
+                PersonCreateRequest(
+                    name=emp_data["name"],
+                    email=emp_data["email"],
+                    location=emp_data["location"],
+                    base_location=emp_data["location"],
+                    person_type="employee",
+                    employee_code=emp_data["employee_code"],
+                    designation=emp_data["designation"],
+                    department=emp_data["department"],
+                    capacity_fte=emp_data["capacity_fte"],
+                    total_experience_years=emp_data["total_experience_years"],
+                    skills=emp_data["skills"],
+                ),
+            )
+            for a in allocs:
+                session.add(
+                    Allocation(
+                        person_id=person.id,
+                        project_name=a["project_name"],
+                        role_name=a["role_name"],
+                        percent=a["percent"],
+                        start_date=today + timedelta(days=a["start_offset"]),
+                        end_date=today + timedelta(days=a["end_offset"]) if a["end_offset"] is not None else None,
+                    )
+                )
+            await session.flush()
+            await _sync_person_project_summary(session, person)
+
+        for alum in SEED_ALUMNI:
+            p = await create_person(
+                session,
+                PersonCreateRequest(
+                    name=alum["name"],
+                    email=alum["email"],
+                    location=alum["location"],
+                    person_type="alumni",
+                    designation=alum["designation"],
+                    department=alum["department"],
+                    total_experience_years=alum["total_experience_years"],
+                    skills=alum["skills"],
+                ),
+            )
+            p.is_silver_medalist = True
+
+        await session.commit()
+        print(f"Seeded {len(SEED_EMPLOYEES)} employees and {len(SEED_ALUMNI)} alumni.")
+
+
 async def main() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await seed_users()
     await seed_resumes()
+    await seed_people()
     await seed_jds()
     await engine.dispose()
     print("Done. Demo users:", ", ".join(u["email"] for u in DEMO_USERS))

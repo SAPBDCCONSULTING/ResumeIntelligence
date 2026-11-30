@@ -1,15 +1,17 @@
-from app.models.user import User
+from app.models.allocation import Allocation
 from app.models.candidate import Candidate
-from app.models.resume import Resume, WorkExperience, Education
-from app.models.skill import Skill, ResumeSkill
 from app.models.enrichment import EnrichmentEvent
-from app.models.merge import MergeSuggestion, MergeLog
+from app.models.jd import JDShortlist, JobDescription
+from app.models.merge import MergeLog, MergeSuggestion
+from app.models.resume import Education, Resume, WorkExperience
 from app.models.shortlist import Shortlist, ShortlistCandidate
-from app.models.jd import JobDescription, JDShortlist
+from app.models.skill import ResumeSkill, Skill
+from app.models.user import User
 
 __all__ = [
     "User",
     "Candidate",
+    "Allocation",
     "Resume",
     "WorkExperience",
     "Education",

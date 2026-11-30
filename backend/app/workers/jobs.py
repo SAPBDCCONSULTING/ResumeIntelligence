@@ -59,7 +59,9 @@ async def parse_resume(ctx: dict, resume_id: str) -> None:
                 logger.exception("dedup failed for resume %s", resume.id)
 
             try:
-                await index_resume(str(resume.id), str(resume.candidate_id), text)
+                cand = await db.get(Candidate, resume.candidate_id)
+                ptype = cand.person_type if cand else "candidate"
+                await index_resume(str(resume.id), str(resume.candidate_id), text, person_type=ptype)
             except Exception:
                 logger.exception("indexing failed for resume %s", resume.id)
         except Exception:
