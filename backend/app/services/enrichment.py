@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
@@ -12,6 +12,13 @@ from app.schemas.enrichment import EnrichmentCandidate, ReplyRequest
 
 def _missing(c: Candidate) -> list[str]:
     missing: list[str] = []
+    if c.person_type == "employee":
+        if c.available_from is None:
+            missing.append("availability")
+        if not c.current_project:
+            missing.append("current_project")
+        return missing
+
     if c.notice_period_days is None:
         missing.append("notice_period")
     if c.current_ctc is None:
@@ -27,9 +34,18 @@ async def list_pending(db: AsyncSession) -> list[EnrichmentCandidate]:
             select(Candidate)
             .where(
                 Candidate.is_archived.is_(False),
-                (Candidate.notice_period_days.is_(None))
-                | (Candidate.current_ctc.is_(None))
-                | (Candidate.expected_ctc.is_(None)),
+                (
+                    (Candidate.person_type != "employee")
+                    & (
+                        Candidate.notice_period_days.is_(None)
+                        | Candidate.current_ctc.is_(None)
+                        | Candidate.expected_ctc.is_(None)
+                    )
+                )
+                | (
+                    (Candidate.person_type == "employee")
+                    & (Candidate.available_from.is_(None) | Candidate.current_project.is_(None))
+                ),
             )
             .order_by(Candidate.created_at.desc())
         )
@@ -48,10 +64,13 @@ async def list_pending(db: AsyncSession) -> list[EnrichmentCandidate]:
             EnrichmentCandidate(
                 id=c.id,
                 name=c.name,
-                location=c.location,
+                location=c.base_location or c.location,
+                person_type=c.person_type,
                 notice_period_days=c.notice_period_days,
                 current_ctc=c.current_ctc,
                 expected_ctc=c.expected_ctc,
+                available_from=c.available_from.isoformat() if c.available_from else None,
+                current_project=c.current_project,
                 missing_fields=_missing(c),
                 nudged=nudged,
             )
@@ -106,6 +125,15 @@ async def apply_reply(db: AsyncSession, candidate_id: uuid.UUID, payload: ReplyR
         except InvalidOperation:
             raise ValueError("CTC must be a number (in LPA)")
         setattr(c, field, dec)
+    elif field == "availability":
+        try:
+            c.available_from = date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Availability must be an ISO date (YYYY-MM-DD)")
+    elif field == "current_project":
+        if not value:
+            raise ValueError("Project name cannot be empty")
+        c.current_project = value
     else:
         raise ValueError("Unknown field")
 

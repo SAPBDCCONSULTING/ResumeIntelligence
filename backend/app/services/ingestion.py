@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.candidate import Candidate
@@ -7,12 +9,25 @@ from app.workers.queue import enqueue_parse
 
 
 async def create_ingestion(
-    db: AsyncSession, filename: str, content: bytes, source: str
+    db: AsyncSession,
+    filename: str,
+    content: bytes,
+    source: str,
+    person_type: str = "candidate",
+    designation: Optional[str] = None,
+    department: Optional[str] = None,
+    employee_code: Optional[str] = None,
 ) -> Resume:
     storage = get_storage()
     storage_key = storage.save(filename, content)
 
-    candidate = Candidate()
+    candidate = Candidate(
+        person_type=person_type,
+        pipeline_stage="joined" if person_type == "employee" else "sourced",
+        designation=designation,
+        department=department,
+        employee_code=employee_code,
+    )
     db.add(candidate)
     await db.flush()
 
@@ -31,8 +46,22 @@ async def create_ingestion(
     return resume
 
 
-async def create_text_ingestion(db: AsyncSession, text: str, source: str) -> Resume:
-    candidate = Candidate()
+async def create_text_ingestion(
+    db: AsyncSession,
+    text: str,
+    source: str,
+    person_type: str = "candidate",
+    designation: Optional[str] = None,
+    department: Optional[str] = None,
+    employee_code: Optional[str] = None,
+) -> Resume:
+    candidate = Candidate(
+        person_type=person_type,
+        pipeline_stage="joined" if person_type == "employee" else "sourced",
+        designation=designation,
+        department=department,
+        employee_code=employee_code,
+    )
     db.add(candidate)
     await db.flush()
 

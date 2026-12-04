@@ -1,13 +1,13 @@
-"""Job Description parsing, candidate scoring, and shortlist generation service.
+"""Job Description / Role parsing, internal-first candidate scoring, and skills-gap service.
 
 Pipeline:
 
     JD text
-      -> structured requirements (LLM, JSON-only prompt)
-      -> hybrid retrieval: Qdrant semantic similarity + cheap Postgres signals
-      -> narrowed candidate pool
-      -> LLM scoring of the narrowed pool ONLY (never the whole table)
-      -> grounded explanations persisted as JDShortlist rows
+      -> structured requirements (LLM, JSON-only prompt, with deterministic fallback when unconfigured)
+      -> hybrid retrieval: Qdrant semantic similarity + Postgres deterministic signals
+      -> segmented narrowed pools (internal employees first, external candidates/alumni second)
+      -> grounded scoring of the narrowed pools ONLY (never the whole table)
+      -> persisted JDShortlist rows + RoleMatchResponse (internal vs external + skills gap)
 """
 
 import json
@@ -19,24 +19,40 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models.candidate import Candidate
 from app.models.jd import JDShortlist, JobDescription
 from app.models.resume import Education, Resume, WorkExperience
 from app.models.skill import ResumeSkill, Skill
+from app.schemas.allocation import UtilizationSnapshot
+from app.schemas.jd import (
+    JDShortlistItem,
+    RoleMatchResponse,
+    RoleSkillsGapItem,
+    RoleSkillsGapResponse,
+)
 from app.services.llm import get_llm
-from app.services.skill_normalize import normalize_skill
+from app.services.skill_normalize import ALIASES, normalize_skill
+from app.services.utilization import get_skills_map, get_utilization_map
 from app.services.vector_store import search_similar_scores
 
 logger = logging.getLogger(__name__)
 
-# How many candidates the retriever keeps after fusing Qdrant + Postgres signals.
+# Narrowing caps before LLM scoring
 RETRIEVAL_POOL = 30
-# Hard cap on how many candidates are ever sent to the LLM for scoring.
+INTERNAL_SCORING_CAP = 10
+EXTERNAL_SCORING_CAP = 15
 SCORING_POOL = 15
-# How many neighbours are pulled from Qdrant before fusing.
 SEMANTIC_TOP_K = 100
 
 _YEARS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:years|yrs)", re.IGNORECASE)
+_KNOWN_SKILLS = sorted(
+    {k for k in ALIASES}
+    | {alias for aliases in ALIASES.values() for alias in aliases}
+    | {"fastapi", "next.js", "nextjs", "tailwind css", "redux", "qdrant", "redis", "graphql", "mongodb", "terraform", "nlp", "llm"},
+    key=len,
+    reverse=True,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -68,21 +84,21 @@ Rules:
 """
 
 JD_SCORING_PROMPT = """\
-You are an expert technical recruiter evaluating a candidate against a job description.
+You are an expert technical recruiter evaluating a person against a job description.
 
-You MUST base your evaluation ONLY on the candidate information provided below. \
-Do NOT invent or assume any facts about the candidate that are not explicitly stated.
+You MUST base your evaluation ONLY on the profile information provided below. \
+Do NOT invent or assume any facts about the person that are not explicitly stated.
 
-Evaluate the candidate strictly against the requirements. Output ONLY valid JSON:
+Evaluate strictly against the requirements. Output ONLY valid JSON:
 {
     "score": <integer 0-100>,
     "recommendation": "strong_match|good_match|potential_match|weak_match",
-    "reasoning": "2-3 sentences explaining the score, citing specific evidence from the candidate profile.",
-    "matched_hard": ["list of hard requirements the candidate clearly meets"],
-    "matched_soft": ["list of soft/nice-to-have requirements the candidate meets"],
-    "missing": ["list of important requirements the candidate does NOT meet"],
+    "reasoning": "2-3 sentences explaining the score, citing specific evidence from the profile.",
+    "matched_hard": ["list of hard requirements clearly met"],
+    "matched_soft": ["list of soft/nice-to-have requirements met"],
+    "missing": ["list of important requirements NOT met"],
     "strengths": ["notable strengths relevant to this role, citing evidence"],
-    "weaknesses": ["notable gaps or concerns, citing evidence"]
+    "weaknesses": ["notable gaps or availability/notice concerns, citing evidence"]
 }
 
 Scoring guidelines:
@@ -95,11 +111,184 @@ Scoring guidelines:
 """
 
 
+def _is_llm_unconfigured() -> bool:
+    s = get_settings()
+    return s.llm_provider == "openai" and (
+        not s.openai_api_key or s.openai_api_key == "sk-your-key-here"
+    )
+
+
+def _deterministic_parse_jd(text: str) -> dict:
+    """Fallback JD parser when no LLM API key is configured."""
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    title = lines[0][:80] if lines else "Untitled Role"
+    low = text.lower()
+
+    found_skills: list[str] = []
+    for tok in _KNOWN_SKILLS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low):
+            norm = normalize_skill(tok)
+            if norm and norm not in found_skills:
+                found_skills.append(norm)
+
+    hard: list[dict] = []
+    soft: list[dict] = []
+
+    exp_m = _YEARS_RE.search(text)
+    if exp_m:
+        yrs = exp_m.group(1)
+        hard.append({"type": "experience", "value": yrs, "detail": f"minimum {yrs} years"})
+
+    nice_idx = low.find("nice to have")
+    if nice_idx == -1:
+        nice_idx = low.find("preferred")
+
+    for sk in found_skills:
+        pos = low.find(sk)
+        item = {"type": "skill", "value": sk.title() if len(sk) > 3 else sk.upper(), "detail": None}
+        if nice_idx != -1 and pos > nice_idx:
+            soft.append(item)
+        else:
+            hard.append(item)
+
+    return {
+        "title": title,
+        "summary": " ".join(lines[:2])[:240],
+        "hard_requirements": hard,
+        "soft_requirements": soft,
+    }
+
+
+def _deterministic_score_candidate(
+    jd_requirements: dict,
+    candidate_summary: str,
+    candidate: Optional[Candidate] = None,
+    skills: Optional[set[str]] = None,
+    snap: Optional[UtilizationSnapshot] = None,
+) -> dict:
+    """Grounded deterministic scorer used when LLM credentials are absent."""
+    hard_reqs = _requirements(jd_requirements, "hard_requirements")
+    soft_reqs = _requirements(jd_requirements, "soft_requirements")
+
+    owned = skills or set()
+    if not owned:
+        m = re.search(r"^Skills:\s*(.+)$", candidate_summary, re.MULTILINE)
+        if m and m.group(1).lower() != "none listed":
+            owned = {normalize_skill(s) for s in m.group(1).split(",") if s.strip()}
+
+    exp_years = (
+        float(candidate.total_experience_years)
+        if candidate and candidate.total_experience_years is not None
+        else None
+    )
+    if exp_years is None:
+        m = re.search(r"Total Experience:\s*(\d+(?:\.\d+)?)", candidate_summary)
+        if m:
+            exp_years = float(m.group(1))
+
+    cand_loc = (candidate.base_location or candidate.location or "").lower() if candidate else ""
+    if not cand_loc:
+        m = re.search(r"^Location:\s*(.+)$", candidate_summary, re.MULTILINE)
+        if m:
+            cand_loc = m.group(1).lower()
+
+    matched_hard: list[str] = []
+    matched_soft: list[str] = []
+    missing: list[str] = []
+    strengths: list[str] = []
+    weaknesses: list[str] = []
+
+    hard_hits = 0
+    for r in hard_reqs:
+        label = r["value"]
+        if r["type"] == "skill":
+            if normalize_skill(label) in owned:
+                matched_hard.append(label)
+                hard_hits += 1
+            else:
+                missing.append(label)
+        elif r["type"] == "experience":
+            req_yrs = min_experience_years({"hard_requirements": [r], "soft_requirements": []}) or 0
+            if exp_years is not None and exp_years >= req_yrs:
+                matched_hard.append(f"{label}+ yrs experience")
+                hard_hits += 1
+                strengths.append(f"Has {exp_years} years experience (meets {req_yrs}+ requirement)")
+            else:
+                missing.append(f"{label}+ yrs experience")
+                weaknesses.append(f"Experience ({exp_years or 'unknown'} yrs) below {req_yrs}+ yrs")
+        elif r["type"] == "location":
+            if label.lower() in cand_loc:
+                matched_hard.append(label)
+                hard_hits += 1
+            else:
+                missing.append(label)
+        else:
+            if label.lower() in candidate_summary.lower():
+                matched_hard.append(label)
+                hard_hits += 1
+            else:
+                missing.append(label)
+
+    soft_hits = 0
+    for r in soft_reqs:
+        label = r["value"]
+        if r["type"] == "skill":
+            if normalize_skill(label) in owned:
+                matched_soft.append(label)
+                soft_hits += 1
+        elif r["type"] == "location":
+            if label.lower() in cand_loc:
+                matched_soft.append(label)
+                soft_hits += 1
+        elif label.lower() in candidate_summary.lower():
+            matched_soft.append(label)
+            soft_hits += 1
+
+    hard_ratio = hard_hits / len(hard_reqs) if hard_reqs else 1.0
+    soft_ratio = soft_hits / len(soft_reqs) if soft_reqs else 0.0
+    score = round(hard_ratio * 80 + soft_ratio * 20)
+
+    if snap is not None and snap.state in ("bench", "rolling_off"):
+        strengths.append(
+            f"Internal availability: {snap.state.replace('_', ' ')} ({round(snap.utilization_pct)}% utilized)"
+        )
+    elif snap is not None and snap.state == "over_allocated":
+        weaknesses.append(f"Currently over-allocated ({round(snap.utilization_pct)}%)")
+
+    if matched_hard:
+        strengths.insert(0, f"Matches hard requirements: {', '.join(matched_hard)}")
+    if missing:
+        weaknesses.insert(0, f"Missing requirements: {', '.join(missing)}")
+
+    rec = _recommendation_for_score(score)
+    reasoning = (
+        f"Meets {hard_hits}/{len(hard_reqs)} mandatory requirements and "
+        f"{soft_hits}/{len(soft_reqs)} preferred requirements based on stored profile data."
+    )
+    return {
+        "score": max(0, min(100, score)),
+        "recommendation": rec,
+        "reasoning": reasoning,
+        "matched_hard": matched_hard,
+        "matched_soft": matched_soft,
+        "missing": missing,
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+    }
+
+
+def _recommendation_for_score(score: int) -> str:
+    if score >= 80:
+        return "strong_match"
+    if score >= 60:
+        return "good_match"
+    if score >= 40:
+        return "potential_match"
+    return "weak_match"
+
+
 # ---------------------------------------------------------------------------
 # Requirement helpers
-#
-# Requirements are stored in the LLM schema ({type, value, detail}), but we
-# also tolerate legacy plain-string entries so older/seeded JDs keep working.
 # ---------------------------------------------------------------------------
 
 def normalize_requirement(raw: Any) -> dict:
@@ -186,11 +375,17 @@ def build_search_query(jd: JobDescription, parsed: dict) -> str:
 
 async def parse_jd(text: str) -> dict:
     """Parse a raw job description into structured requirements using the LLM."""
-    llm = get_llm()
-    parsed = await llm.complete_json(JD_PARSING_PROMPT, text)
+    try:
+        llm = get_llm()
+        parsed = await llm.complete_json(JD_PARSING_PROMPT, text)
+    except Exception:
+        if _is_llm_unconfigured():
+            logger.info("LLM unconfigured; using deterministic JD parser fallback")
+            return _deterministic_parse_jd(text)
+        raise
+
     if not isinstance(parsed, dict):
         parsed = {}
-    # Ensure expected keys exist (and are of the expected type)
     parsed.setdefault("title", "Untitled Job")
     parsed.setdefault("summary", "")
     parsed["hard_requirements"] = normalize_requirements(parsed.get("hard_requirements"))
@@ -202,22 +397,40 @@ async def parse_jd(text: str) -> dict:
 # Candidate Summary Builder
 # ---------------------------------------------------------------------------
 
-async def build_candidate_summary(db: AsyncSession, candidate: Candidate) -> str:
-    """Build a grounded text summary of a candidate from stored data."""
+async def build_candidate_summary(
+    db: AsyncSession,
+    candidate: Candidate,
+    utilization: Optional[UtilizationSnapshot] = None,
+) -> str:
+    """Build a grounded text summary of a person (employee or candidate) from stored data."""
     parts: list[str] = []
     parts.append(f"Name: {candidate.name or 'Unknown'}")
-    parts.append(f"Location: {candidate.location or 'Not specified'}")
+    parts.append(f"Person Type: {candidate.person_type}")
+    if candidate.designation:
+        parts.append(f"Designation: {candidate.designation}")
+    if candidate.department:
+        parts.append(f"Department: {candidate.department}")
+    parts.append(f"Location: {candidate.base_location or candidate.location or 'Not specified'}")
     parts.append(
-        f"Total Experience: {candidate.total_experience_years or 'Unknown'} years"
+        f"Total Experience: {candidate.total_experience_years if candidate.total_experience_years is not None else 'Unknown'} years"
     )
-    if candidate.notice_period_days is not None:
-        parts.append(f"Notice Period: {candidate.notice_period_days} days")
-    if candidate.current_ctc is not None:
-        parts.append(f"Current CTC: {candidate.current_ctc} LPA")
-    if candidate.expected_ctc is not None:
-        parts.append(f"Expected CTC: {candidate.expected_ctc} LPA")
 
-    # Skills
+    if candidate.person_type == "employee" and utilization is not None:
+        parts.append(
+            f"Utilization: {round(utilization.utilization_pct)}% ({utilization.state.replace('_', ' ')})"
+        )
+        parts.append(f"Current Project: {utilization.current_project or 'None'}")
+        parts.append(
+            f"Available From: {utilization.available_from.isoformat() if utilization.available_from else 'Not set'}"
+        )
+    else:
+        if candidate.notice_period_days is not None:
+            parts.append(f"Notice Period: {candidate.notice_period_days} days")
+        if candidate.current_ctc is not None:
+            parts.append(f"Current CTC: {candidate.current_ctc} LPA")
+        if candidate.expected_ctc is not None:
+            parts.append(f"Expected CTC: {candidate.expected_ctc} LPA")
+
     resume = await db.scalar(
         select(Resume).where(
             Resume.candidate_id == candidate.id,
@@ -236,7 +449,6 @@ async def build_candidate_summary(db: AsyncSession, candidate: Candidate) -> str
         skills = list(names)
     parts.append(f"Skills: {', '.join(skills) if skills else 'None listed'}")
 
-    # Work experience
     if resume:
         experiences = (
             await db.scalars(
@@ -258,7 +470,6 @@ async def build_candidate_summary(db: AsyncSession, candidate: Candidate) -> str
                 if exp.description:
                     parts.append(f"    {exp.description[:200]}")
 
-        # Education
         educations = (
             await db.scalars(
                 select(Education).where(Education.resume_id == resume.id)
@@ -279,32 +490,39 @@ async def build_candidate_summary(db: AsyncSession, candidate: Candidate) -> str
 # Candidate Scoring
 # ---------------------------------------------------------------------------
 
-async def score_candidate_vs_jd(jd_requirements: dict, candidate_summary: str) -> dict:
-    """Score a single candidate against JD requirements using the LLM."""
-    llm = get_llm()
+async def score_candidate_vs_jd(
+    jd_requirements: dict,
+    candidate_summary: str,
+    candidate: Optional[Candidate] = None,
+    skills: Optional[set[str]] = None,
+    utilization: Optional[UtilizationSnapshot] = None,
+) -> dict:
+    """Score a single person against JD requirements using the LLM (with unconfigured fallback)."""
     prompt = (
         f"Job Requirements:\n{json.dumps(jd_requirements, indent=2)}\n\n"
         f"Candidate Profile:\n{candidate_summary}"
     )
-    scored = await llm.complete_json(JD_SCORING_PROMPT, prompt)
+    try:
+        llm = get_llm()
+        scored = await llm.complete_json(JD_SCORING_PROMPT, prompt)
+    except Exception:
+        if _is_llm_unconfigured():
+            logger.info("LLM unconfigured; using deterministic grounded scorer fallback")
+            return _deterministic_score_candidate(
+                jd_requirements, candidate_summary, candidate=candidate, skills=skills, snap=utilization
+            )
+        raise
+
     if not isinstance(scored, dict):
         scored = {}
 
-    # Normalize and validate
     try:
         score = max(0, min(100, int(scored.get("score", 0))))
     except (TypeError, ValueError):
         score = 0
     recommendation = scored.get("recommendation", "weak_match")
     if recommendation not in ("strong_match", "good_match", "potential_match", "weak_match"):
-        if score >= 80:
-            recommendation = "strong_match"
-        elif score >= 60:
-            recommendation = "good_match"
-        elif score >= 40:
-            recommendation = "potential_match"
-        else:
-            recommendation = "weak_match"
+        recommendation = _recommendation_for_score(score)
 
     def _str_list(key: str) -> list[str]:
         value = scored.get(key, [])
@@ -369,6 +587,7 @@ def _deterministic_score(
     soft_skills: list[str],
     min_exp: Optional[float],
     locations: list[str],
+    snap: Optional[UtilizationSnapshot] = None,
 ) -> Optional[float]:
     """Cheap, LLM-free fit score in [0, 1]; None when the JD has no such signal."""
     weights: dict[str, float] = {}
@@ -381,16 +600,25 @@ def _deterministic_score(
         )
 
     if min_exp is not None and min_exp > 0:
-        weights["experience"] = 0.3
+        weights["experience"] = 0.25
         if candidate.total_experience_years is None:
-            scores["experience"] = 0.4  # unknown, neither punish nor reward
+            scores["experience"] = 0.4
         else:
             scores["experience"] = min(1.0, float(candidate.total_experience_years) / min_exp)
 
     if locations:
         weights["location"] = 0.1
-        loc = (candidate.location or "").lower()
+        loc = (getattr(candidate, "base_location", None) or getattr(candidate, "location", None) or "").lower()
         scores["location"] = 1.0 if any(l in loc for l in locations) else 0.2
+
+    if getattr(candidate, "person_type", None) == "employee" and snap is not None:
+        weights["availability"] = 0.15
+        scores["availability"] = {
+            "bench": 1.0,
+            "rolling_off": 0.8,
+            "allocated": 0.35,
+            "over_allocated": 0.1,
+        }[snap.state]
 
     if not weights:
         return None
@@ -399,21 +627,28 @@ def _deterministic_score(
 
 
 async def narrow_candidates(
-    db: AsyncSession, jd: JobDescription, parsed: dict
+    db: AsyncSession,
+    jd: JobDescription,
+    parsed: dict,
+    person_types: Optional[set[str]] = None,
+    limit: int = RETRIEVAL_POOL,
 ) -> list[Candidate]:
     """Hybrid retrieval: fuse Qdrant semantics with Postgres-side signals.
 
-    Returns at most RETRIEVAL_POOL candidates, best fit first. Never calls an LLM.
+    Returns at most `limit` candidates, best fit first. Never calls an LLM.
     """
-    candidates = (
-        await db.scalars(
-            select(Candidate).where(Candidate.is_archived.is_(False))
-        )
-    ).all()
+    conds = [Candidate.is_archived.is_(False)]
+    if person_types:
+        conds.append(Candidate.person_type.in_(list(person_types)))
+
+    candidates = (await db.scalars(select(Candidate).where(*conds))).all()
     if not candidates:
         return []
 
     semantic = await _semantic_scores(build_search_query(jd, parsed))
+    util_map = await get_utilization_map(
+        db, [c for c in candidates if c.person_type == "employee"]
+    )
 
     hard_skills = required_skills(parsed)
     soft_skills = nice_to_have_skills(parsed)
@@ -429,6 +664,7 @@ async def narrow_candidates(
             soft_skills,
             min_exp,
             locations,
+            snap=util_map.get(candidate.id),
         )
         sem = semantic.get(str(candidate.id))
         if det is None and sem is None:
@@ -438,27 +674,110 @@ async def narrow_candidates(
         elif sem is None:
             fused = det
         else:
-            fused = 0.5 * det + 0.5 * sem
+            fused = 0.55 * det + 0.45 * sem
         ranked.append((fused, candidate))
 
-    # Stable order: fused fit first, then candidates Qdrant never saw (score 0.0)
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return [candidate for _, candidate in ranked[:RETRIEVAL_POOL]]
+    return [candidate for _, candidate in ranked[:limit]]
 
 
 # ---------------------------------------------------------------------------
-# Shortlist Generation (main orchestration)
+# Skills Gap Analysis (Role vs Internal Workforce)
 # ---------------------------------------------------------------------------
+
+def build_role_skills_gap(
+    jd_id: uuid.UUID,
+    parsed: dict,
+    skills_map: Any,
+) -> RoleSkillsGapResponse:
+    """Compute skills coverage comparing role requirements against internal skills map."""
+    hard = [s for s in required_skills(parsed) if s]
+    soft = [s for s in nice_to_have_skills(parsed) if s and s not in hard]
+
+    by_skill = {normalize_skill(item.skill): item for item in skills_map.skills}
+
+    items: list[RoleSkillsGapItem] = []
+    for sk in hard:
+        hit = by_skill.get(sk)
+        items.append(
+            RoleSkillsGapItem(
+                skill=sk,
+                required_type="hard",
+                internal_total=hit.total_people if hit else 0,
+                internal_bench=hit.bench_count if hit else 0,
+                internal_rolling_off=hit.rolling_off_count if hit else 0,
+                covered_internally=bool(hit and hit.total_people > 0),
+            )
+        )
+    for sk in soft:
+        hit = by_skill.get(sk)
+        items.append(
+            RoleSkillsGapItem(
+                skill=sk,
+                required_type="soft",
+                internal_total=hit.total_people if hit else 0,
+                internal_bench=hit.bench_count if hit else 0,
+                internal_rolling_off=hit.rolling_off_count if hit else 0,
+                covered_internally=bool(hit and hit.total_people > 0),
+            )
+        )
+
+    hard_items = [i for i in items if i.required_type == "hard"]
+    hard_cov = (
+        round(sum(1 for i in hard_items if i.covered_internally) / len(hard_items) * 100, 1)
+        if hard_items
+        else 100.0
+    )
+    total_cov = (
+        round(sum(1 for i in items if i.covered_internally) / len(items) * 100, 1)
+        if items
+        else 100.0
+    )
+    return RoleSkillsGapResponse(
+        jd_id=jd_id,
+        coverage_pct=total_cov,
+        hard_coverage_pct=hard_cov,
+        items=items,
+    )
+
+
+async def compute_role_skills_gap(db: AsyncSession, jd: JobDescription) -> RoleSkillsGapResponse:
+    parsed = jd.parsed_requirements if isinstance(jd.parsed_requirements, dict) else {}
+    skills_map = await get_skills_map(db)
+    return build_role_skills_gap(jd.id, parsed, skills_map)
+
+
+# ---------------------------------------------------------------------------
+# Shortlist Generation (internal-first + external)
+# ---------------------------------------------------------------------------
+
+def _to_shortlist_item(
+    candidate: Candidate,
+    scored: dict,
+    snap: Optional[UtilizationSnapshot] = None,
+) -> JDShortlistItem:
+    return JDShortlistItem(
+        candidate_id=candidate.id,
+        name=candidate.name,
+        person_type=candidate.person_type or "candidate",
+        designation=candidate.designation,
+        department=candidate.department,
+        location=candidate.base_location or candidate.location,
+        utilization_pct=snap.utilization_pct if snap else None,
+        utilization_state=snap.state if snap else None,
+        available_from=snap.available_from if snap else candidate.available_from,
+        current_project=snap.current_project if snap else candidate.current_project,
+        notice_period_days=candidate.notice_period_days,
+        is_silver_medalist=bool(candidate.is_silver_medalist),
+        **scored,
+    )
+
 
 async def generate_shortlist(db: AsyncSession, jd_id: uuid.UUID) -> list[dict]:
-    """Generate a ranked shortlist of candidates for a JD.
+    """Generate a ranked shortlist for a JD across internal employees and external talent.
 
-    Flow:
-    1. Load JD and parsed requirements.
-    2. Hybrid retrieval (Qdrant + Postgres) -> narrowed pool.
-    3. LLM scoring of at most SCORING_POOL candidates.
-    4. Persist JDShortlist records.
-    5. Return results sorted by score.
+    Narrows internal employees and external candidates/alumni separately without an LLM,
+    then scores only the narrowed pools with grounded summaries.
     """
     jd = await db.get(JobDescription, jd_id)
     if jd is None:
@@ -466,20 +785,31 @@ async def generate_shortlist(db: AsyncSession, jd_id: uuid.UUID) -> list[dict]:
 
     parsed = jd.parsed_requirements if isinstance(jd.parsed_requirements, dict) else {}
 
-    # Steps 1-2: narrow the pool without any LLM involvement.
-    candidates = await narrow_candidates(db, jd, parsed)
+    internal_pool = await narrow_candidates(
+        db, jd, parsed, person_types={"employee"}, limit=INTERNAL_SCORING_CAP
+    )
+    external_pool = await narrow_candidates(
+        db, jd, parsed, person_types={"candidate", "alumni"}, limit=EXTERNAL_SCORING_CAP
+    )
+    selected_pool = internal_pool + external_pool
+    if not selected_pool:
+        return []
 
-    # Step 3: score only the narrowed pool with the LLM.
+    util_map = await get_utilization_map(db, internal_pool)
+
     results = []
-    for candidate in candidates[:SCORING_POOL]:
+    for candidate in selected_pool:
+        snap = util_map.get(candidate.id)
         try:
-            summary = await build_candidate_summary(db, candidate)
-            scored = await score_candidate_vs_jd(parsed, summary)
+            skills = await _skills_for(db, candidate.id)
+            summary = await build_candidate_summary(db, candidate, utilization=snap)
+            scored = await score_candidate_vs_jd(
+                parsed, summary, candidate=candidate, skills=skills, utilization=snap
+            )
         except Exception:
             logger.exception("Failed to score candidate %s for JD %s", candidate.id, jd_id)
             continue
 
-        # Step 4: upsert JDShortlist record
         existing = await db.scalar(
             select(JDShortlist).where(
                 JDShortlist.jd_id == jd_id,
@@ -504,34 +834,107 @@ async def generate_shortlist(db: AsyncSession, jd_id: uuid.UUID) -> list[dict]:
                     score=scored["score"],
                     recommendation=scored["recommendation"],
                     reasoning=scored["reasoning"],
-                    matched_hard=scored["matched_hard"],
-                    matched_soft=scored["matched_soft"],
-                    missing=scored["missing"],
-                    strengths=scored["strengths"],
-                    weaknesses=scored["weaknesses"],
+                    matched_hard=scored["matched_hard"] or [],
+                    matched_soft=scored["matched_soft"] or [],
+                    missing=scored["missing"] or [],
+                    strengths=scored["strengths"] or [],
+                    weaknesses=scored["weaknesses"] or [],
                     status="done",
                 )
             )
 
-        results.append(
-            {
-                "candidate_id": candidate.id,
-                "name": candidate.name,
-                **scored,
-            }
-        )
+        results.append(_to_shortlist_item(candidate, scored, snap).model_dump())
 
-    if candidates[:SCORING_POOL] and not results:
-        # Everything failed (typically an LLM outage) — surface it instead of
-        # returning a silently empty shortlist.
+    if selected_pool and not results:
         raise RuntimeError(
-            f"Scoring failed for all {min(len(candidates), SCORING_POOL)} candidate(s); "
-            "nothing was shortlisted"
+            f"Scoring failed for all {len(selected_pool)} person(s); nothing was shortlisted"
         )
 
     await db.commit()
-
-    # Step 5: best fit first; ties broken deterministically so a generate ->
-    # read-back round trip returns the exact same order (see GET .../shortlist).
     results.sort(key=lambda x: (-x["score"], str(x["candidate_id"])))
     return results
+
+
+async def get_segmented_shortlist(db: AsyncSession, jd_id: uuid.UUID) -> RoleMatchResponse:
+    """Return persisted JD matches split into internal employees and external talent + skills gap."""
+    jd = await db.get(JobDescription, jd_id)
+    if jd is None:
+        raise ValueError(f"JD {jd_id} not found")
+
+    rows = (
+        await db.scalars(
+            select(JDShortlist)
+            .where(JDShortlist.jd_id == jd_id)
+            .order_by(JDShortlist.score.desc().nulls_last(), JDShortlist.candidate_id.asc())
+        )
+    ).all()
+
+    cand_map: dict[uuid.UUID, Candidate] = {}
+    if rows:
+        cands = (
+            await db.scalars(
+                select(Candidate).where(Candidate.id.in_([r.candidate_id for r in rows]))
+            )
+        ).all()
+        cand_map = {c.id: c for c in cands}
+
+    util_map = await get_utilization_map(
+        db, [c for c in cand_map.values() if c.person_type == "employee"]
+    )
+
+    internal_matches: list[JDShortlistItem] = []
+    external_matches: list[JDShortlistItem] = []
+
+    for row in rows:
+        c = cand_map.get(row.candidate_id)
+        if c is None:
+            continue
+        snap = util_map.get(c.id)
+        item = JDShortlistItem(
+            candidate_id=c.id,
+            name=c.name,
+            person_type=c.person_type or "candidate",
+            designation=c.designation,
+            department=c.department,
+            location=c.base_location or c.location,
+            utilization_pct=snap.utilization_pct if snap else None,
+            utilization_state=snap.state if snap else None,
+            available_from=snap.available_from if snap else c.available_from,
+            current_project=snap.current_project if snap else c.current_project,
+            notice_period_days=c.notice_period_days,
+            is_silver_medalist=bool(c.is_silver_medalist),
+            score=row.score or 0,
+            recommendation=row.recommendation or "weak_match",
+            reasoning=row.reasoning or "",
+            matched_hard=row.matched_hard or [],
+            matched_soft=row.matched_soft or [],
+            missing=row.missing or [],
+            strengths=row.strengths or [],
+            weaknesses=row.weaknesses or [],
+        )
+        if c.person_type == "employee":
+            internal_matches.append(item)
+        else:
+            external_matches.append(item)
+
+    # For internal matches, break score ties by favoring bench/rolling_off employees
+    state_priority = {"bench": 0, "rolling_off": 1, "allocated": 2, "over_allocated": 3}
+    internal_matches.sort(
+        key=lambda m: (
+            -m.score,
+            state_priority.get(m.utilization_state or "allocated", 4),
+            str(m.candidate_id),
+        )
+    )
+
+    skills_gap = await compute_role_skills_gap(db, jd)
+    return RoleMatchResponse(
+        jd_id=jd.id,
+        internal_matches=internal_matches,
+        external_matches=external_matches,
+        skills_gap=skills_gap,
+        redeploy_cost_hint=jd.redeploy_cost_hint
+        or "Internal redeployment: zero agency/sourcing fee and faster onboarding.",
+        hire_cost_hint=jd.hire_cost_hint
+        or "External hire: typical sourcing + notice-period ramp (30–60 days).",
+    )

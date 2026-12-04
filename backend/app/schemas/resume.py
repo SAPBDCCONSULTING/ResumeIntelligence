@@ -1,5 +1,5 @@
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,6 +47,10 @@ class ParsedResume(BaseModel):
 class IngestTextRequest(BaseModel):
     text: str
     source: str = "email"
+    person_type: Literal["candidate", "employee", "alumni"] = "candidate"
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    employee_code: Optional[str] = None
 
 
 class ResumeOut(BaseModel):

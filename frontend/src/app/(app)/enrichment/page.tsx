@@ -16,6 +16,8 @@ const FIELD_LABEL: Record<string, string> = {
   notice_period: "Notice period (days)",
   current_ctc: "Current CTC (LPA)",
   expected_ctc: "Expected CTC (LPA)",
+  availability: "Available from (YYYY-MM-DD)",
+  current_project: "Current project",
 };
 
 function Row({ c, onReload }: { c: EnrichmentCandidate; onReload: () => void }) {
@@ -90,8 +92,16 @@ function Row({ c, onReload }: { c: EnrichmentCandidate; onReload: () => void }) 
             <input
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder={field === "notice_period" ? "30" : "12.5"}
-              className="w-24 rounded-lg border px-2 py-1.5 text-sm"
+              placeholder={
+                field === "notice_period"
+                  ? "30"
+                  : field === "availability"
+                  ? "2026-12-15"
+                  : field === "current_project"
+                  ? "Project X"
+                  : "12.5"
+              }
+              className="w-32 rounded-lg border px-2 py-1.5 text-sm"
             />
             <button
               onClick={reply}

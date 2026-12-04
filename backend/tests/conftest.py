@@ -4,18 +4,26 @@ Two properties matter here:
 
 * Tests never touch demo data — the app is pointed at a dedicated
   ``resume_test`` database *before* any ``app.*`` module is imported.
+* DB setup is lazy (only triggered by tests that request ``db``), so pure unit
+  tests run without a live Postgres instance.
 * The suite is offline and deterministic — the LLM and Qdrant are faked at the
   module boundaries they are reached through (``app.services.jd.get_llm`` and
   ``app.services.jd.search_similar_scores``).
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
+import sys
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
+
+# Ensure `app` package is importable when pytest runs from repository root or backend/
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 # --- Point the app at the test database BEFORE importing anything from app. ---
 _FALLBACK_URL = "postgresql+asyncpg://resume:resume@localhost:5432/resume"
@@ -41,39 +49,33 @@ from app.services.skill_normalize import normalize_skill
 import app.models  # noqa: F401  (register every model on Base.metadata)
 
 
-def _ensure_test_database() -> None:
+async def _ensure_test_database() -> None:
     """Create ``resume_test`` on the same server if it doesn't exist yet."""
     server_url = urlunsplit((_PARTS.scheme, _PARTS.netloc, "/postgres", "", ""))
-
-    async def _run() -> None:
-        engine = create_async_engine(server_url, isolation_level="AUTOCOMMIT")
-        try:
-            async with engine.connect() as conn:
-                exists = (
-                    await conn.execute(
-                        text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                        {"name": TEST_DB_NAME},
-                    )
-                ).scalar()
-                if not exists:
-                    await conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}"'))
-        finally:
-            await engine.dispose()
-
-    asyncio.run(_run())
-
-
-_ensure_test_database()
+    engine = create_async_engine(server_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            exists = (
+                await conn.execute(
+                    text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                    {"name": TEST_DB_NAME},
+                )
+            ).scalar()
+            if not exists:
+                await conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}"'))
+    finally:
+        await engine.dispose()
 
 
 # ---------------------------------------------------------------------------
-# Schema / session lifecycle
+# Schema / session lifecycle (lazy: only activated when `db` is requested)
 # ---------------------------------------------------------------------------
 
-@pytest_asyncio.fixture(scope="session", autouse=True)
+@pytest_asyncio.fixture(scope="session")
 async def _schema():
     from app.db.session import engine
 
+    await _ensure_test_database()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield
@@ -82,7 +84,7 @@ async def _schema():
     await engine.dispose()
 
 
-@pytest_asyncio.fixture(autouse=True)
+@pytest_asyncio.fixture
 async def _clean_tables(_schema):
     """Wipe every table between tests so tests stay independent."""
     from app.db.session import engine
@@ -131,19 +133,23 @@ class FakeLLM:
         self.calls: list[dict[str, str]] = []
         self.parse_result: dict | None = None
 
+    @staticmethod
+    def _is_scoring_prompt(system: str) -> bool:
+        return "evaluating a person" in system or "evaluating a candidate" in system
+
     async def complete_json(self, system: str, prompt: str) -> dict:
         self.calls.append({"system": system, "prompt": prompt})
-        if "evaluating a candidate" in system:
+        if self._is_scoring_prompt(system):
             return self._score(prompt)
         return dict(self.parse_result or _DEFAULT_PARSE)
 
     @property
     def scoring_calls(self) -> list[dict[str, str]]:
-        return [c for c in self.calls if "evaluating a candidate" in c["system"]]
+        return [c for c in self.calls if self._is_scoring_prompt(c["system"])]
 
     @property
     def parse_calls(self) -> list[dict[str, str]]:
-        return [c for c in self.calls if "evaluating a candidate" not in c["system"]]
+        return [c for c in self.calls if not self._is_scoring_prompt(c["system"])]
 
     @staticmethod
     def _score(prompt: str) -> dict:
@@ -189,7 +195,7 @@ class FakeLLM:
         matched_soft = [_label(r) for r in soft if _is_met(r)]
 
         hard_cov = len(matched_hard) / len(hard) if hard else 1.0
-        soft_cov = len(matched_soft) / len(soft) if soft else 1.0
+        soft_cov = len(matched_soft) / len(soft) if soft else 0.0
         score = max(0, min(100, round(100 * (0.75 * hard_cov + 0.25 * soft_cov))))
 
         if score >= 80:

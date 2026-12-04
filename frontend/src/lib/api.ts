@@ -18,6 +18,21 @@ export interface ResumeOut {
   parse_confidence: number | null;
 }
 
+export type PersonType = "employee" | "candidate" | "alumni";
+export type UtilizationState = "bench" | "allocated" | "rolling_off" | "over_allocated";
+
+export interface AllocationOut {
+  id: string;
+  person_id: string;
+  project_name: string;
+  role_name: string | null;
+  percent: number;
+  start_date: string;
+  end_date: string | null;
+  notes: string | null;
+  created_at: string | null;
+}
+
 export interface CandidateListItem {
   id: string;
   name: string | null;
@@ -26,6 +41,17 @@ export interface CandidateListItem {
   notice_period_days: number | null;
   notice_period_source: string | null;
   skills: string[];
+  person_type?: PersonType | string;
+  pipeline_stage?: string | null;
+  is_silver_medalist?: boolean;
+  available_from?: string | null;
+  employee_code?: string | null;
+  designation?: string | null;
+  department?: string | null;
+  capacity_fte?: number | null;
+  current_project?: string | null;
+  utilization_pct?: number | null;
+  utilization_state?: UtilizationState | null;
 }
 
 export interface SkillDetail {
@@ -70,6 +96,22 @@ export interface CandidateDetail {
   resume_filename: string | null;
   resume_id: string | null;
   resume_has_file: boolean;
+  person_type?: PersonType | string;
+  pipeline_stage?: string | null;
+  is_silver_medalist?: boolean;
+  available_from?: string | null;
+  employee_code?: string | null;
+  designation?: string | null;
+  department?: string | null;
+  manager_id?: string | null;
+  joining_date?: string | null;
+  capacity_fte?: number;
+  base_location?: string | null;
+  current_project?: string | null;
+  utilization_pct?: number | null;
+  utilization_state?: UtilizationState | null;
+  rolling_off_date?: string | null;
+  allocations?: AllocationOut[];
 }
 
 async function authFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -121,11 +163,15 @@ export async function getMe(token: string): Promise<Me> {
 
 export async function ingestFiles(
   files: File[],
-  source: string
+  source: string,
+  personType: PersonType = "candidate",
+  department?: string
 ): Promise<{ resume_id: string; filename: string | null }[]> {
   const form = new FormData();
   files.forEach((f) => form.append("files", f));
-  const res = await authFetch(`/api/v1/ingest/bulk?source=${encodeURIComponent(source)}`, {
+  const params = new URLSearchParams({ source, person_type: personType });
+  if (department) params.set("department", department);
+  const res = await authFetch(`/api/v1/ingest/bulk?${params.toString()}`, {
     method: "POST",
     body: form,
   });
@@ -135,11 +181,23 @@ export async function ingestFiles(
   return data.results;
 }
 
-export async function ingestText(text: string, source: string): Promise<ResumeOut> {
+export async function ingestText(
+  text: string,
+  source: string,
+  personType: PersonType = "candidate",
+  department?: string,
+  designation?: string
+): Promise<ResumeOut> {
   const res = await authFetch("/api/v1/ingest/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, source }),
+    body: JSON.stringify({
+      text,
+      source,
+      person_type: personType,
+      department: department || null,
+      designation: designation || null,
+    }),
   });
   if (!res.ok) throw new Error("Ingest failed");
   invalidateCache();
@@ -271,6 +329,12 @@ export interface SearchFiltersInput {
   company_type: string | null;
   education: string | null;
   source: string | null;
+  person_types?: string[];
+  utilization_states?: string[];
+  availability?: string | null;
+  department?: string | null;
+  pipeline_stage?: string | null;
+  silver_medalist_only?: boolean;
 }
 
 export interface SearchResultItem {
@@ -286,16 +350,31 @@ export interface SearchResultItem {
   match_score: number;
   sub_scores: Record<string, number>;
   why: string[];
+  person_type?: PersonType | string;
+  designation?: string | null;
+  department?: string | null;
+  pipeline_stage?: string | null;
+  is_silver_medalist?: boolean;
+  utilization_pct?: number | null;
+  utilization_state?: UtilizationState | null;
+  current_project?: string | null;
+  available_from?: string | null;
+}
+
+export interface SearchResponse {
+  results: SearchResultItem[];
+  filters: SearchFiltersInput;
+  counts?: { employee: number; candidate: number; alumni: number; [k: string]: number };
 }
 
 export async function searchCandidates(
   query: string,
   filters: SearchFiltersInput
-): Promise<{ results: SearchResultItem[]; filters: SearchFiltersInput }> {
+): Promise<SearchResponse> {
   const res = await authFetch("/api/v1/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, filters, limit: 30 }),
+    body: JSON.stringify({ query, filters, limit: 40 }),
   });
   if (!res.ok) throw new Error("Search failed");
   return res.json();
@@ -380,12 +459,27 @@ export interface JobDescription {
   title: string;
   description: string;
   parsed_requirements: ParsedJD;
+  department?: string | null;
+  status?: string;
+  target_start_date?: string | null;
+  redeploy_cost_hint?: string | null;
+  hire_cost_hint?: string | null;
   created_at: string | null;
 }
 
 export interface JDShortlistItem {
   candidate_id: string;
   name: string | null;
+  person_type?: PersonType | string;
+  designation?: string | null;
+  department?: string | null;
+  location?: string | null;
+  utilization_pct?: number | null;
+  utilization_state?: UtilizationState | null;
+  available_from?: string | null;
+  current_project?: string | null;
+  notice_period_days?: number | null;
+  is_silver_medalist?: boolean;
   score: number;
   recommendation: "strong_match" | "good_match" | "potential_match" | "weak_match" | string;
   reasoning: string;
@@ -394,6 +488,31 @@ export interface JDShortlistItem {
   missing: string[];
   strengths: string[];
   weaknesses: string[];
+}
+
+export interface RoleSkillsGapItem {
+  skill: string;
+  required_type: "hard" | "soft";
+  internal_total: number;
+  internal_bench: number;
+  internal_rolling_off: number;
+  covered_internally: boolean;
+}
+
+export interface RoleSkillsGapResponse {
+  jd_id: string;
+  coverage_pct: number;
+  hard_coverage_pct: number;
+  items: RoleSkillsGapItem[];
+}
+
+export interface RoleMatchResponse {
+  jd_id: string;
+  internal_matches: JDShortlistItem[];
+  external_matches: JDShortlistItem[];
+  skills_gap: RoleSkillsGapResponse | null;
+  redeploy_cost_hint: string | null;
+  hire_cost_hint: string | null;
 }
 
 async function jdFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -412,17 +531,49 @@ async function jdFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export async function getJDs(): Promise<JobDescription[]> {
-  const res = await jdFetch("/api/v1/jd");
+  const res = await jdFetch("/api/v1/roles");
   return res.json();
 }
 
-export async function createJD(text: string): Promise<JobDescription> {
-  const res = await jdFetch("/api/v1/jd", {
+export async function createJD(
+  text: string,
+  extra?: {
+    title?: string;
+    department?: string;
+    target_start_date?: string;
+    redeploy_cost_hint?: string;
+    hire_cost_hint?: string;
+  }
+): Promise<JobDescription> {
+  const res = await jdFetch("/api/v1/roles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, ...extra }),
   });
   invalidateCache();
+  return res.json();
+}
+
+export async function updateRole(
+  roleId: string,
+  payload: { status?: string; department?: string; title?: string }
+): Promise<JobDescription> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export async function matchRole(roleId: string): Promise<RoleMatchResponse> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}/match`, { method: "POST" });
+  return res.json();
+}
+
+export async function getRoleMatches(roleId: string): Promise<RoleMatchResponse> {
+  const res = await jdFetch(`/api/v1/roles/${roleId}/match`);
   return res.json();
 }
 
@@ -436,15 +587,225 @@ export async function getJDShortlist(jdId: string): Promise<JDShortlistItem[]> {
   return res.json();
 }
 
+export async function updateCandidateStage(
+  candidateId: string,
+  pipelineStage: string
+): Promise<CandidateDetail> {
+  const res = await jdFetch(`/api/v1/candidates/${candidateId}/stage`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pipeline_stage: pipelineStage }),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export async function hireCandidate(
+  candidateId: string,
+  payload: {
+    employee_code?: string;
+    designation?: string;
+    department?: string;
+    base_location?: string;
+    capacity_fte?: number;
+  }
+): Promise<CandidateDetail> {
+  const res = await jdFetch(`/api/v1/candidates/${candidateId}/hire`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  invalidateCache();
+  return res.json();
+}
+
+export interface FreeingSoonItem {
+  id: string;
+  name: string | null;
+  designation: string | null;
+  department: string | null;
+  current_project: string | null;
+  utilization_pct: number;
+  rolling_off_date: string | null;
+  available_from: string | null;
+}
+
 export interface Stats {
   resumes: number;
   parsed: number;
   candidates: number;
+  alumni?: number;
   duplicates_pending: number;
   enrichment_coverage: number;
+  employees?: number;
+  bench_count?: number;
+  allocated_count?: number;
+  rolling_off_count?: number;
+  over_allocated_count?: number;
+  avg_utilization_pct?: number;
+  open_roles?: number;
+  skills_coverage_pct?: number;
+  freeing_up_soon?: FreeingSoonItem[];
 }
 
 export async function getStats(): Promise<Stats> {
   return cachedJson<Stats>("/api/v1/stats");
+}
+
+// ---- People, Allocations & Utilization ----
+
+export interface UtilizationPersonCard {
+  id: string;
+  name: string | null;
+  employee_code: string | null;
+  designation: string | null;
+  department: string | null;
+  location: string | null;
+  capacity_fte: number;
+  utilization_pct: number;
+  state: UtilizationState;
+  current_project: string | null;
+  available_from: string | null;
+  rolling_off_date: string | null;
+  skills: string[];
+  active_allocations: AllocationOut[];
+}
+
+export interface UtilizationBoard {
+  bench: UtilizationPersonCard[];
+  allocated: UtilizationPersonCard[];
+  rolling_off: UtilizationPersonCard[];
+  over_allocated: UtilizationPersonCard[];
+  summary: {
+    total_employees: number;
+    bench: number;
+    allocated: number;
+    rolling_off: number;
+    over_allocated: number;
+    avg_utilization_pct: number;
+  };
+}
+
+export interface SkillsMapItem {
+  skill: string;
+  total_people: number;
+  bench_count: number;
+  rolling_off_count: number;
+  allocated_count: number;
+  departments: Record<string, number>;
+}
+
+export interface SkillsMapResponse {
+  total_employees: number;
+  departments: string[];
+  skills: SkillsMapItem[];
+}
+
+export interface PersonCreateInput {
+  name: string;
+  email?: string;
+  phone?: string;
+  location?: string;
+  person_type?: PersonType;
+  employee_code?: string;
+  designation?: string;
+  department?: string;
+  capacity_fte?: number;
+  total_experience_years?: number;
+  skills?: string[];
+  resume_text?: string;
+}
+
+export interface AllocationCreateInput {
+  project_name: string;
+  role_name?: string;
+  percent: number;
+  start_date: string;
+  end_date?: string | null;
+  notes?: string;
+}
+
+export interface CSVImportResult {
+  created: number;
+  updated: number;
+  allocations_created: number;
+  errors: string[];
+}
+
+export async function getPeople(params?: {
+  person_type?: string;
+  department?: string;
+  utilization_state?: string;
+}): Promise<CandidateListItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.person_type) qs.set("person_type", params.person_type);
+  if (params?.department) qs.set("department", params.department);
+  if (params?.utilization_state) qs.set("utilization_state", params.utilization_state);
+  const q = qs.toString();
+  return cachedJson<CandidateListItem[]>(`/api/v1/people${q ? `?${q}` : ""}`);
+}
+
+export async function createPerson(payload: PersonCreateInput): Promise<CandidateDetail> {
+  const res = await authFetch("/api/v1/people", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed to create person");
+  invalidateCache();
+  return res.json();
+}
+
+export async function updatePerson(
+  personId: string,
+  payload: Record<string, unknown>
+): Promise<CandidateDetail> {
+  const res = await authFetch(`/api/v1/people/${personId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed to update person");
+  invalidateCache();
+  return res.json();
+}
+
+export async function importPeopleCsv(file: File): Promise<CSVImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await authFetch("/api/v1/people/import", { method: "POST", body: form });
+  if (!res.ok) throw new Error("CSV import failed");
+  invalidateCache();
+  return res.json();
+}
+
+export async function getUtilizationBoard(department?: string): Promise<UtilizationBoard> {
+  const q = department ? `?department=${encodeURIComponent(department)}` : "";
+  return cachedJson<UtilizationBoard>(`/api/v1/people/utilization${q}`);
+}
+
+export async function getSkillsMap(department?: string): Promise<SkillsMapResponse> {
+  const q = department ? `?department=${encodeURIComponent(department)}` : "";
+  return cachedJson<SkillsMapResponse>(`/api/v1/people/skills-map${q}`);
+}
+
+export async function createAllocation(
+  personId: string,
+  payload: AllocationCreateInput
+): Promise<AllocationOut> {
+  const res = await authFetch(`/api/v1/people/${personId}/allocations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed to add allocation");
+  invalidateCache();
+  return res.json();
+}
+
+export async function deleteAllocation(allocationId: string): Promise<void> {
+  const res = await authFetch(`/api/v1/allocations/${allocationId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error("Failed to remove allocation");
+  invalidateCache();
 }
 

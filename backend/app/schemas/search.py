@@ -1,7 +1,10 @@
 import uuid
+from datetime import date
 from typing import Optional
 
 from pydantic import BaseModel, Field
+
+from app.schemas.allocation import UtilizationState
 
 
 class SearchFilters(BaseModel):
@@ -12,6 +15,14 @@ class SearchFilters(BaseModel):
     company_type: Optional[str] = None
     education: Optional[str] = None
     source: Optional[str] = None
+
+    # Unified talent search facets
+    person_types: list[str] = Field(default_factory=list)
+    utilization_states: list[str] = Field(default_factory=list)
+    availability: Optional[str] = None  # ready_now | within_30_days
+    department: Optional[str] = None
+    pipeline_stage: Optional[str] = None
+    silver_medalist_only: bool = False
 
 
 class SearchRequest(BaseModel):
@@ -34,7 +45,21 @@ class SearchResultItem(BaseModel):
     sub_scores: dict[str, float] = Field(default_factory=dict)
     why: list[str] = Field(default_factory=list)
 
+    # Unified person & utilization metadata
+    person_type: str = "candidate"
+    designation: Optional[str] = None
+    department: Optional[str] = None
+    pipeline_stage: Optional[str] = None
+    is_silver_medalist: bool = False
+    utilization_pct: Optional[float] = None
+    utilization_state: Optional[UtilizationState] = None
+    current_project: Optional[str] = None
+    available_from: Optional[date] = None
+
 
 class SearchResponse(BaseModel):
     results: list[SearchResultItem] = Field(default_factory=list)
     filters: SearchFilters = Field(default_factory=SearchFilters)
+    counts: dict[str, int] = Field(
+        default_factory=lambda: {"employee": 0, "candidate": 0, "alumni": 0}
+    )

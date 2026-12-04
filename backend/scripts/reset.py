@@ -10,8 +10,9 @@ from app.services.vector_store import COLLECTION
 from scripts.seed import main as seed_main
 
 TABLES = (
-    "resume_skill, work_experience, education, resume, candidate, "
-    "enrichment_event, merge_suggestion, merge_log, shortlist_candidate, shortlist, skill"
+    "allocation, resume_skill, work_experience, education, resume, candidate, "
+    "enrichment_event, merge_suggestion, merge_log, shortlist_candidate, shortlist, "
+    "jd_shortlist, job_description, skill"
 )
 
 

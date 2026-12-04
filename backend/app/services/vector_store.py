@@ -37,7 +37,9 @@ def chunk_text(text: str, max_chars: int = 800, overlap: int = 100) -> list[str]
     return chunks
 
 
-async def index_resume(resume_id: str, candidate_id: str, text: str) -> None:
+async def index_resume(
+    resume_id: str, candidate_id: str, text: str, person_type: str = "candidate"
+) -> None:
     chunks = chunk_text(text)
     if not chunks:
         return
@@ -52,6 +54,7 @@ async def index_resume(resume_id: str, candidate_id: str, text: str) -> None:
                 payload={
                     "resume_id": resume_id,
                     "candidate_id": candidate_id,
+                    "person_type": person_type,
                     "chunk_text": chunk,
                 },
             )
