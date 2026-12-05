@@ -1,3 +1,6 @@
+.................................
+
+
 # Talent Intelligence Platform — Product Direction & Build Plan
 
 > Proposed direction. This is a **pivot + expansion** of the existing Resume Intelligence MVP

@@ -6,6 +6,12 @@ import { Sparkles } from "lucide-react";
 import { login } from "@/lib/api";
 import { setToken } from "@/lib/auth";
 
+const DEMO_ACCOUNTS = [
+  { label: "Admin", email: "admin@example.com", password: "admin123" },
+  { label: "Recruiter — Priya", email: "recruiter@example.com", password: "recruiter123" },
+  { label: "Recruiter — Rahul", email: "rahul@example.com", password: "recruiter123" },
+];
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -82,18 +88,26 @@ export default function LoginPage() {
           {loading ? "Signing in…" : "Sign in"}
         </button>
 
-        <div className="border-t pt-3 text-center">
-          <p className="mb-2 text-xs text-slate-400">Demo account (click to fill)</p>
-          <button
-            type="button"
-            onClick={() => {
-              setEmail("recruiter@example.com");
-              setPassword("recruiter123");
-            }}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-          >
-            recruiter@example.com / recruiter123
-          </button>
+        <div className="border-t pt-3">
+          <p className="mb-2 text-center text-xs text-slate-400">Demo accounts (click to fill)</p>
+          <div className="flex flex-col gap-2">
+            {DEMO_ACCOUNTS.map((account) => (
+              <button
+                key={account.email}
+                type="button"
+                onClick={() => {
+                  setEmail(account.email);
+                  setPassword(account.password);
+                }}
+                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-50"
+              >
+                <span className="font-medium text-slate-700">{account.label}</span>
+                <span className="block text-slate-500">
+                  {account.email} / {account.password}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       </form>
     </main>
