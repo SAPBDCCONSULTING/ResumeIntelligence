@@ -96,7 +96,7 @@ export default function AskCopilot() {
       <button
         onClick={() => setOpen(true)}
         aria-label="Ask HR Copilot"
-        className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg transition hover:bg-slate-800"
+        className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-brand-700"
       >
         <Sparkles className="h-4 w-4" />
         Ask
@@ -104,11 +104,11 @@ export default function AskCopilot() {
 
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/25" onClick={() => setOpen(false)} />
-          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <div className="absolute inset-0 bg-brand-900/25" onClick={() => setOpen(false)} />
+          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-slate-100 bg-white shadow-float">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-white">
                   <Sparkles className="h-3.5 w-3.5" />
                 </div>
                 <div>
@@ -159,7 +159,7 @@ export default function AskCopilot() {
                 m.role === "user" ? (
                   <div
                     key={i}
-                    className="ml-auto max-w-[80%] rounded-lg bg-slate-900 px-3 py-2 text-sm text-white"
+                    className="ml-auto max-w-[80%] rounded-xl bg-brand-600 px-3 py-2 text-sm text-white"
                   >
                     {m.text}
                   </div>
@@ -193,12 +193,12 @@ export default function AskCopilot() {
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && send()}
                 placeholder="Ask about bench, skills, roles…"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-300 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
               <button
                 onClick={() => send()}
                 disabled={busy || !input.trim()}
-                className="flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                className="flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white shadow-cta hover:bg-brand-700 disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
               </button>

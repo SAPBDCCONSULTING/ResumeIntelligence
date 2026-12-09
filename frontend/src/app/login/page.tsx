@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Sparkles } from "lucide-react";
+import Link from "next/link";
 import { login } from "@/lib/api";
 import { setToken } from "@/lib/auth";
+import { Logo } from "@/components/landing/Logo";
 
 const DEMO_ACCOUNTS = [
   { label: "Admin", email: "admin@example.com", password: "admin123" },
@@ -35,17 +36,20 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="relative flex min-h-screen items-center justify-center bg-hero-glow px-4">
+      <div className="absolute left-5 top-5 sm:left-8 sm:top-8">
+        <Link href="/">
+          <Logo />
+        </Link>
+      </div>
+
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-sm space-y-4 rounded-xl border bg-white p-8 shadow-sm"
+        className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-100 bg-white p-8 shadow-float"
       >
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <h1 className="text-xl font-semibold">Resume Intelligence</h1>
-          <p className="mt-1 text-sm text-slate-500">Sign in to your recruiter account</p>
+          <h1 className="text-xl font-extrabold tracking-tight text-ink">Welcome back</h1>
+          <p className="mt-1 text-sm text-ink-muted">Sign in to your account</p>
         </div>
 
         <div className="space-y-1">
@@ -58,7 +62,7 @@ export default function LoginPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             placeholder="you@example.com"
           />
         </div>
@@ -73,7 +77,7 @@ export default function LoginPage() {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             placeholder="••••••••"
           />
         </div>
@@ -83,13 +87,13 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          className="w-full rounded-xl bg-brand-600 px-3 py-2.5 text-sm font-semibold text-white shadow-cta hover:bg-brand-700 disabled:opacity-50"
         >
           {loading ? "Signing in…" : "Sign in"}
         </button>
 
-        <div className="border-t pt-3">
-          <p className="mb-2 text-center text-xs text-slate-400">Demo accounts (click to fill)</p>
+        <div className="border-t border-slate-100 pt-3">
+          <p className="mb-2 text-center text-xs text-ink-soft">Demo accounts (click to fill)</p>
           <div className="flex flex-col gap-2">
             {DEMO_ACCOUNTS.map((account) => (
               <button
