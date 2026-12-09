@@ -1,4 +1,8 @@
 services:
   postgres:
+    ports: !override []
+  redis:
+    ports: !override []
+  frontend:
     ports: !override
-      - "5433:5432"
+      - "3002:3000"

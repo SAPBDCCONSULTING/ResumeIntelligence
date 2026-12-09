@@ -79,8 +79,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner className="h-6 w-6 text-slate-400" />
+      <div className="flex min-h-screen items-center justify-center bg-surface-muted">
+        <Spinner className="h-6 w-6 text-brand-500" />
       </div>
     );
   }
@@ -98,11 +98,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const sidebar = (
     <div className="flex h-full flex-col p-4">
-      <div className="mb-6 flex items-center gap-2 px-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
+      <div className="mb-7 flex items-center gap-2.5 px-2">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-cta">
           <Sparkles className="h-4 w-4" />
         </div>
-        <span className="text-base font-semibold tracking-tight">Talent Intelligence</span>
+        <span className="text-[15px] font-bold tracking-tight text-ink">Talent Intelligence</span>
       </div>
       <nav className="flex-1 space-y-1">
         {NAV.map((item) => {
@@ -115,10 +115,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${
+              className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
                 active
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:bg-slate-100"
+                  ? "bg-brand-600 text-white shadow-cta"
+                  : "text-ink-muted hover:bg-brand-50 hover:text-brand-700"
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -127,7 +127,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
-      <div className="border-t border-slate-200 pt-3 text-xs text-slate-400">
+      <div className="border-t border-slate-100 pt-3 text-xs font-medium text-ink-soft">
         v0.2 · Talent Platform
       </div>
     </div>
@@ -135,61 +135,66 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastProvider>
-      <div className="flex min-h-screen">
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-slate-200 bg-white lg:block">
+      <div className="flex min-h-screen bg-surface-muted">
+        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-slate-100 bg-white lg:block">
           {sidebar}
         </aside>
 
         {mobileOpen && (
           <div className="fixed inset-0 z-40 lg:hidden">
-            <div className="absolute inset-0 bg-black/30" onClick={() => setMobileOpen(false)} />
-            <aside className="absolute left-0 top-0 h-full w-60 border-r border-slate-200 bg-white">
+            <div className="absolute inset-0 bg-brand-900/30" onClick={() => setMobileOpen(false)} />
+            <aside className="absolute left-0 top-0 h-full w-60 border-r border-slate-100 bg-white shadow-float">
               {sidebar}
             </aside>
           </div>
         )}
 
-        <div className="flex-1">
-          <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/85 px-4 py-2.5 backdrop-blur lg:px-6">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-100 bg-white/90 px-4 py-3 backdrop-blur-md lg:px-6">
             <div className="flex flex-1 items-center gap-3">
               <button
-                className="lg:hidden"
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-brand-50 hover:text-brand-700 lg:hidden"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Open menu"
               >
-                <Menu className="h-5 w-5 text-slate-600" />
+                <Menu className="h-5 w-5" />
               </button>
 
-              <form onSubmit={submitGlobalSearch} className="relative w-full max-w-md">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <form onSubmit={submitGlobalSearch} className="relative w-full max-w-xl">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
                 <input
                   ref={searchInputRef}
                   value={globalQuery}
                   onChange={(e) => setGlobalQuery(e.target.value)}
                   placeholder="Search employees, candidates, alumni… (⌘K)"
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-surface-muted pl-10 pr-3 text-sm text-ink placeholder:text-ink-soft focus:border-brand-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                 />
               </form>
             </div>
 
             <div className="flex items-center gap-3">
-              <div className="hidden text-right text-xs text-slate-500 sm:block">
-                <div className="font-medium text-slate-700">{user?.name}</div>
-                <div className="capitalize text-slate-400">{user?.role}</div>
+              <div className="hidden text-right text-xs text-ink-muted sm:block">
+                <div className="font-semibold capitalize text-ink">
+                  {user?.name}
+                  {user?.role ? ` / ${user.role}` : ""}
+                </div>
               </div>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 text-xs font-bold text-white shadow-card">
                 {initials(user?.name)}
               </div>
               <button
                 onClick={logout}
-                className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-brand-50 hover:text-brand-700"
               >
                 <LogOut className="h-4 w-4" />
                 <span className="hidden sm:inline">Log out</span>
               </button>
             </div>
           </header>
-          <main className="mx-auto w-full max-w-6xl p-4 lg:p-6">{children}</main>
+          <main className="relative mx-auto w-full max-w-6xl flex-1 p-4 lg:p-6">
+            <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-64 bg-hero-glow opacity-70" />
+            {children}
+          </main>
         </div>
       </div>
       <AskCopilot />

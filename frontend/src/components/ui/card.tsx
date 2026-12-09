@@ -8,7 +8,9 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <div className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>
+    <div
+      className={`rounded-2xl border border-slate-100 bg-white shadow-card ${className}`}
+    >
       {children}
     </div>
   );
