@@ -31,6 +31,7 @@ const config: Config = {
       fontFamily: {
         sans: ["var(--font-plus-jakarta)", "system-ui", "sans-serif"],
         display: ["var(--font-plus-jakarta)", "system-ui", "sans-serif"],
+        serif: ["Georgia", "Times New Roman", "Times", "serif"],
       },
       boxShadow: {
         card: "0 10px 30px rgba(15, 23, 42, 0.06)",

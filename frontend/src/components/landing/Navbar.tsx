@@ -9,7 +9,6 @@ const links = [
   { href: "#home", label: "Home" },
   { href: "#about", label: "About" },
   { href: "#features", label: "Features" },
-  { href: "#pricing", label: "Pricing" },
 ];
 
 export function Navbar() {
