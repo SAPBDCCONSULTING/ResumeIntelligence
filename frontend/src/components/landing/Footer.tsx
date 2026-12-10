@@ -3,7 +3,7 @@ import { Logo } from "./Logo";
 
 const getStarted = [
   { label: "Talent overview", href: "/login" },
-  { label: "How it works", href: "#pricing" },
+  { label: "How it works", href: "#about" },
   { label: "Features", href: "#features" },
   { label: "Login", href: "/login" },
 ];
